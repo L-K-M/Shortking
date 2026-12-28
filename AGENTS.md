@@ -144,8 +144,8 @@ for a Gatekeeper warning; configure the secrets and the next tag upgrades itself
   pull requests when `ZAI_API_KEY` is configured. It intentionally does not run
   for fork pull requests because `pull_request_target` has access to secrets.
 - Dependabot covers GitHub Actions updates weekly.
-- `.github/workflows/ci.yml` tests and assembles the bundle on every PR and push
-  to `main`; `.github/workflows/release.yml` builds, signs (Developer ID when the
+- `.github/workflows/ci.yml` tests and assembles the bundle when started by hand;
+  `.github/workflows/release.yml` builds, signs (Developer ID when the
   secrets are set, ad-hoc otherwise) and publishes on a `v*` tag. Both pin Xcode
   16.2 — bump the two together, and keep them in step with Top Drawer and Zap.
   [CICD.md](CICD.md) documents both, including the seven release secrets.
@@ -158,6 +158,14 @@ for a Gatekeeper warning; configure the secrets and the next tag upgrades itself
   keep its targets idempotent.
 - Do not commit signing certificates, provisioning profiles, or environment
   files.
+
+## Mac checks on GitHub
+
+GitHub has few Mac machines, so its Mac jobs run only for releases and when
+started by hand: `gh workflow run ci.yml --ref <branch>`. On pull requests
+they are skipped. After changing code that only a Mac can build, run the build
+and the tests on a Mac before merging, or start the job by hand and wait for
+it.
 
 <!-- shared-rules:start -->
 

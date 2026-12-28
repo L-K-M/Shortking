@@ -4,6 +4,10 @@ Shortking is a SwiftPM package that builds a macOS `.app` bundle. CI tests and a
 the bundle on every change; the release workflow packages a `.dmg` and `.zip` with SHA-256
 sums and publishes them to a GitHub Release.
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 Shortking cannot ship on the Mac App Store — per-pid event taps are unsupported under App
 Sandbox, and it reads other apps' preference domains — so **Developer ID + notarization is
 the channel to aim for**, and an app that asks for Accessibility and Input Monitoring is a
