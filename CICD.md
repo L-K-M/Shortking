@@ -1,7 +1,7 @@
 # CI/CD
 
 Shortking is a SwiftPM package that builds a macOS `.app` bundle. CI tests and assembles
-the bundle on every change; the release workflow packages a `.dmg` and `.zip` with SHA-256
+the bundle; the release workflow packages a `.dmg` and `.zip` with SHA-256
 sums and publishes them to a GitHub Release.
 
 **Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
@@ -30,7 +30,7 @@ signed path with no workflow change.
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | Pull requests, pushes to `main`, manual dispatch | `swift test`, assemble the `.app`, and assert the bundle layout. |
+| [`ci.yml`](.github/workflows/ci.yml) | Manual dispatch; skipped on pull requests and pushes to `main` | `swift test`, assemble the `.app`, and assert the bundle layout. |
 | [`release.yml`](.github/workflows/release.yml) | Pushing a `v*` tag (e.g. `v1.2.0`) | Re-test the tagged commit, build, sign (Developer ID or ad-hoc), and publish the GitHub Release. |
 | [`zai-code-review.yml`](.github/workflows/zai-code-review.yml) | Non-draft PRs from this repository | GLM 5.2 review when `ZAI_API_KEY` is configured. Never runs for fork PRs — `pull_request_target` has access to secrets. |
 
