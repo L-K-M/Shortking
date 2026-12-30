@@ -400,6 +400,120 @@ final class AttributionTests: XCTestCase {
         XCTAssertEqual(claims.count, 1)
         XCTAssertEqual(claims[0].owner?.name, "Raycast")
     }
+
+    /// The probe finds a shortcut taken and attribution works out by whom. That is
+    /// one app holding one shortcut, not two apps fighting over it.
+    func testAScanListsAnInferredOwnerOnceAndWithoutAConflict() async {
+        let combo = KeyCombo(character: "g", modifiers: [.command, .shift])
+        let store = AttributionStore(persistent: false)
+        let coordinator = ScanCoordinator(
+            sources: [ProbedCombo(combo)], attribution: store, database: temporaryDatabase()
+        )
+        let context = ScanContext(
+            runningApps: [], installedApps: [], options: ScanOptions(includeProbe: false)
+        )
+
+        let unknown = await coordinator.scan(context: context)
+        XCTAssertEqual(unknown.conflicts.map(\.kind), [.unattributed])
+
+        store.record([observation(combo, owner: "Raycast")])
+        let inferred = await coordinator.scan(context: context)
+        XCTAssertEqual(inferred.claims.map(\.ownerName), ["Raycast"])
+        XCTAssertEqual(inferred.claims.map(\.status), [.inferred])
+        XCTAssertEqual(inferred.conflicts.map(\.explanation), [])
+        XCTAssertEqual(
+            Set(inferred.claims.flatMap(\.evidence).map(\.kind)),
+            [.probeExclusionFailure, .differentialObservation],
+            "the refused registration still backs the claim"
+        )
+
+        store.reset()
+        let forgotten = await coordinator.scan(context: context)
+        XCTAssertEqual(forgotten.conflicts.map(\.kind), [.unattributed])
+    }
+
+    /// The inventory follows the ledger between scans: a stronger candidate takes
+    /// over, and "Forget everything" leaves the owner unknown again.
+    func testInferredOwnersFollowTheLedger() {
+        let combo = KeyCombo(character: "g", modifiers: [.command, .shift])
+        let store = AttributionStore(persistent: false)
+        let probed = Claim(combo: combo, layer: .windowServer, status: .probedClaimed)
+
+        store.record([observation(combo, owner: "Alfred")])
+        var claims = store.nameOwners(in: [probed])
+        XCTAssertEqual(claims.map(\.ownerName), ["Alfred"])
+
+        store.record([observation(combo, owner: "Raycast", kind: .liveCapture)])
+        claims = store.nameOwners(in: claims)
+        XCTAssertEqual(claims.map(\.ownerName), ["Raycast"])
+        XCTAssertEqual(claims.flatMap(\.evidence).count, 1, "nothing left of the first guess")
+
+        store.reset()
+        claims = store.nameOwners(in: claims)
+        XCTAssertEqual(claims, [probed])
+    }
+
+    func testAnInventoryThatListsTheOwnerTwiceIsRepaired() {
+        let combo = KeyCombo(character: "g", modifiers: [.command, .shift])
+        let store = AttributionStore(persistent: false)
+        store.record([observation(combo, owner: "Raycast")])
+        let probed = Claim(combo: combo, layer: .windowServer, status: .probedClaimed)
+        let old = [probed] + store.inferredClaims(for: [combo])
+
+        XCTAssertEqual(store.nameOwners(in: old).map(\.ownerName), ["Raycast"])
+        store.reset()
+        XCTAssertEqual(store.nameOwners(in: old).map(\.ownerName), ["Unknown owner"])
+    }
+
+    /// Karabiner rewrites the key before WindowServer sees it, so who else has
+    /// registered it stays open.
+    func testNoOwnerIsInferredWhereASourceNamesOne() {
+        let combo = KeyCombo(character: "g", modifiers: [.command, .shift])
+        let store = AttributionStore(persistent: false)
+        store.record([observation(combo, owner: "Raycast")])
+        let claims = [
+            Claim(combo: combo, layer: .virtualHID, status: .known, owner: Owner(name: "Karabiner-Elements")),
+            Claim(combo: combo, layer: .windowServer, status: .probedClaimed),
+        ]
+
+        XCTAssertEqual(store.nameOwners(in: claims), claims)
+    }
+
+    private func observation(
+        _ combo: KeyCombo, owner: String, kind: AttributionObservation.Kind = .freedOnQuit
+    ) -> AttributionObservation {
+        AttributionObservation(
+            comboKey: combo.groupingKey, ownerIdentity: "com.test.\(owner.lowercased())",
+            ownerName: owner, kind: kind
+        )
+    }
+
+    /// A claims file that is not the one of the person running the tests.
+    private func temporaryDatabase() -> ClaimDatabase {
+        let real = StoreLocation.directory
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StoreLocation.directory = directory
+        defer { StoreLocation.directory = real }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return ClaimDatabase()
+    }
+
+    /// Reports one combination the way the probe does: taken, by nobody we know.
+    private final class ProbedCombo: ClaimSource {
+        let identifier = "probed"
+        let displayName = "Probed"
+        private let combo: KeyCombo
+
+        init(_ combo: KeyCombo) { self.combo = combo }
+
+        func scan(context: ScanContext) async throws -> [Claim] {
+            [Claim(
+                combo: combo, layer: .windowServer, status: .probedClaimed,
+                evidence: [Evidence(kind: .probeExclusionFailure, summary: "Registration refused")]
+            )]
+        }
+    }
 }
 
 final class InputSourceScannerTests: XCTestCase {

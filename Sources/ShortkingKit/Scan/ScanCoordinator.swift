@@ -107,18 +107,8 @@ public actor ScanCoordinator {
             }
         }
 
-        // Attribution: fold in what differential learning has concluded, but only
-        // for combinations nobody has named directly.
-        let namedCombos = Set(
-            claims.filter { $0.enabled && $0.status == .known && $0.layer <= .symbolic }.map(\.combo)
-        )
-        let unattributed = claims
-            .filter { $0.status == .probedClaimed && !namedCombos.contains($0.combo) }
-            .map(\.combo)
-        let inferred = attribution.inferredClaims(for: unattributed)
-        if !inferred.isEmpty {
-            claims = ClaimMerger.merge(claims + inferred)
-        }
+        // Attribution: name the registrations that only the probe has seen.
+        claims = attribution.nameOwners(in: claims)
 
         // Carry forward firstSeen and historical evidence.
         let previous = database.load()

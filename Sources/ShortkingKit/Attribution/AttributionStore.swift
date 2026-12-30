@@ -181,6 +181,31 @@ public final class AttributionStore: @unchecked Sendable {
         public var lastObserved: Date
     }
 
+    /// Names the owner of each registration that only the probe has seen.
+    ///
+    /// An inference says who is behind a claim that is already in the inventory. It
+    /// is not a second claim: next to each other, the two would look like two apps
+    /// fighting over one shortcut. Owners inferred earlier are looked up again, so a
+    /// stronger candidate replaces them and a reset ledger leaves them unknown.
+    public func nameOwners(in claims: [Claim]) -> [Claim] {
+        // A source that names an owner directly settles the matter.
+        let named = Set(
+            claims.filter { $0.enabled && $0.status == .known && $0.layer <= .symbolic }.map(\.combo)
+        )
+        let open = claims.filter { $0.isProbedRegistration && !named.contains($0.combo) }
+        let inferred = Dictionary(
+            inferredClaims(for: open.map(\.combo)).map { ($0.combo.groupingKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        // Inventories saved by older versions list the unknown and the inferred
+        // owner separately. Once both carry the same name, they fold into one.
+        return ClaimMerger.merge(claims.map { claim in
+            guard claim.isProbedRegistration else { return claim }
+            return claim.named(by: inferred[claim.combo.groupingKey])
+        })
+    }
+
     /// Turns inferences into claims, matched back to the combinations they describe.
     public func inferredClaims(for combos: [KeyCombo], minimumConfidence: Double = 0.3) -> [Claim] {
         let byKey = Dictionary(combos.map { ($0.groupingKey, $0) }, uniquingKeysWith: { first, _ in first })
