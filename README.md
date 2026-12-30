@@ -84,8 +84,9 @@ Three techniques, each independently runnable:
   apps quit. log₂(n) restarts rather than one per app. (Suspending a process does not work —
   WindowServer registrations are held by the connection, not the thread.)
 
-Underneath all three, side-channel correlation watches CPU, new windows and activation changes —
-the only technique that sees event-tap claimants, which register nothing and cannot be probed.
+Underneath all three, side-channel correlation watches CPU, new windows and activation changes in
+the quarter second after a press — the only technique that sees event-tap claimants, which register
+nothing and cannot be probed.
 
 ## Safety
 

@@ -60,22 +60,27 @@ public final class DetectiveSession: ObservableObject {
 
     private let sniffer = SystemDefinedSniffer()
     private let sandwich = SandwichTaps()
-    private let sideChannel = SideChannelCorrelator()
+    private let sideChannel: SideChannelCorrelator
     public let blackout = BlackoutController()
 
     private let store: AttributionStore
     private var captureTimeout: Task<Void, Never>?
     private var blackoutTicker: Timer?
     private var suspectPIDs: Set<Int32> = []
-    private var beforeSnapshot: SideChannelCorrelator.Snapshot?
+    private var reactionWatch: Task<Void, Never>?
     private var captureID: UUID?
     private var captureCorrelation = LiveCaptureCorrelation()
 
     /// How long a live capture stays armed before tearing itself down.
     public var captureDuration: TimeInterval = 30
 
-    public init(store: AttributionStore) {
+    public convenience init(store: AttributionStore) {
+        self.init(store: store, sideChannel: SideChannelCorrelator())
+    }
+
+    init(store: AttributionStore, sideChannel: SideChannelCorrelator) {
         self.store = store
+        self.sideChannel = sideChannel
         // `onEnd` fires from `BlackoutController.restore()`, which is already on the
         // main actor — the assumption is checked, not waved through.
         blackout.onEnd = { [weak self] in
@@ -179,14 +184,12 @@ public final class DetectiveSession: ObservableObject {
     ) {
         guard !isCapturing else { return }
         lastError = nil
-        let captureID = beginCapture()
-
         let suspects = SystemDefinedSniffer.suspects(
             eventTaps: eventTaps,
             capabilityClaims: capabilityClaims,
             runningApps: runningApps
         )
-        suspectPIDs = Set(suspects.map(\.pid))
+        let captureID = beginCapture(suspectPIDs: Set(suspects.map(\.pid)))
 
         // Both callbacks are delivered on the main queue by their sources.
         let attached = sniffer.start(apps: suspects) { [weak self] delivery in
@@ -218,7 +221,6 @@ public final class DetectiveSession: ObservableObject {
 
         capturedProcessCount = attached.count
         isCapturing = true
-        beforeSnapshot = sideChannel.snapshot()
 
         captureTimeout?.cancel()
         captureTimeout = Task { [weak self] in
@@ -244,15 +246,18 @@ public final class DetectiveSession: ObservableObject {
         captureCorrelation.reset()
         captureTimeout?.cancel()
         captureTimeout = nil
+        reactionWatch?.cancel()
+        reactionWatch = nil
         sniffer.stop()
         sandwich.stop()
         isCapturing = false
         capturedProcessCount = 0
     }
 
-    func beginCapture() -> UUID {
+    func beginCapture(suspectPIDs: Set<Int32> = []) -> UUID {
         let id = UUID()
         captureID = id
+        self.suspectPIDs = suspectPIDs
         captureCorrelation.reset(target: combo)
         return id
     }
@@ -260,6 +265,7 @@ public final class DetectiveSession: ObservableObject {
     func recordPress(_ combo: KeyCombo, at: Date, captureID: UUID) {
         guard self.captureID == captureID else { return }
         captureCorrelation.recordPress(combo, at: at)
+        if combo == self.combo { watchForReactions(to: combo) }
     }
 
     func record(delivery: SystemDefinedSniffer.Delivery, captureID: UUID) {
@@ -290,8 +296,6 @@ public final class DetectiveSession: ObservableObject {
                 kind: .liveCapture
             )
         ])
-
-        runSideChannel()
     }
 
     private func record(observation: SandwichTaps.Observation) {
@@ -305,15 +309,28 @@ public final class DetectiveSession: ObservableObject {
                 confidence: 0.8
             )
         )
-
-        runSideChannel()
     }
 
-    private func runSideChannel() {
-        guard let combo, let before = beforeSnapshot else { return }
-        let after = sideChannel.snapshot()
-        let signals = sideChannel.correlate(before: before, after: after, suspectPIDs: suspectPIDs)
-        beforeSnapshot = after
+    /// Looks at what changes in the moments after a press.
+    ///
+    /// The comparison starts at the press. Starting with the capture would count
+    /// everything that ran while the user was getting ready.
+    private func watchForReactions(to combo: KeyCombo) {
+        // A held key repeats faster than the window ends.
+        guard reactionWatch == nil else { return }
+        let before = sideChannel.snapshot()
+        reactionWatch = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(SideChannelCorrelator.window * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.reactionWatch = nil
+            self.recordReactions(to: combo, since: before)
+        }
+    }
+
+    private func recordReactions(to combo: KeyCombo, since before: SideChannelCorrelator.Snapshot) {
+        let signals = sideChannel.correlate(
+            before: before, after: sideChannel.snapshot(), suspectPIDs: suspectPIDs
+        )
 
         for signal in signals.prefix(3) {
             findings.append(
