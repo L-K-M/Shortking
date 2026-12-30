@@ -247,19 +247,14 @@ final class AppState: ObservableObject {
         differential?.start(baseline: baseline)
     }
 
+    /// Brings the inferred owners in line with the attribution ledger.
     private func refreshInferences() {
-        let unattributed = result.claims
-            .filter { $0.status == .probedClaimed }
-            .map(\.combo)
-        guard !unattributed.isEmpty else { return }
+        let claims = attribution.nameOwners(in: result.claims)
+        guard claims != result.claims else { return }
 
-        let inferred = attribution.inferredClaims(for: unattributed)
-        guard !inferred.isEmpty else { return }
-
-        let merged = ClaimMerger.merge(result.claims + inferred)
-        let groups = ConflictAnalyzer.analyze(ClaimMerger.group(merged))
+        let groups = ConflictAnalyzer.analyze(ClaimMerger.group(claims))
         result = ScanResult(
-            claims: merged,
+            claims: claims,
             groups: groups,
             conflicts: ConflictAnalyzer.conflicts(in: groups),
             outcomes: result.outcomes,
@@ -676,33 +671,10 @@ final class AppState: ObservableObject {
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: StoreLocation.directory.path)
     }
 
+    /// Forgets what was learned. Inferred owners go back to "unknown" at once.
     func resetAttribution() {
         attribution.reset()
-        dropInferredClaims()
-    }
-
-    /// Removes the claims that existed only because of the attribution ledger.
-    ///
-    /// `refreshInferences()` only ever *adds*, so resetting the ledger left every
-    /// previously inferred owner on screen until the next full scan — while the
-    /// confirmation sheet promised they would go back to "unknown". A claim that was
-    /// inferred and has since been confirmed directly is `.known` by then, so it
-    /// correctly survives.
-    private func dropInferredClaims() {
-        let remaining = result.claims.filter { $0.status != .inferred }
-        guard remaining.count != result.claims.count else { return }
-
-        let groups = ConflictAnalyzer.analyze(ClaimMerger.group(remaining))
-        result = ScanResult(
-            claims: remaining,
-            groups: groups,
-            conflicts: ConflictAnalyzer.conflicts(in: groups),
-            outcomes: result.outcomes,
-            eventTaps: result.eventTaps,
-            probeReport: result.probeReport,
-            startedAt: result.startedAt,
-            finishedAt: result.finishedAt
-        )
+        refreshInferences()
     }
 
     func clearCaches() {

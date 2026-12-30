@@ -100,6 +100,23 @@ public struct Claim: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// True when the probe found this registration and no source accounts for it,
+    /// whether or not attribution has named an owner since.
+    var isProbedRegistration: Bool {
+        status == .probedClaimed || status == .inferred
+    }
+
+    /// This registration with the owner from `inference`, or with none.
+    func named(by inference: Claim?) -> Claim {
+        var claim = self
+        claim.owner = inference?.owner
+        claim.status = inference == nil ? .probedClaimed : .inferred
+        claim.confidence = inference?.confidence ?? ClaimStatus.probedClaimed.baselineConfidence
+        claim.evidence.removeAll { $0.kind == .differentialObservation }
+        claim.evidence.insert(contentsOf: inference?.evidence ?? [], at: 0)
+        return claim
+    }
+
     /// True when this claim is a real binding rather than a mere capability.
     public var isBinding: Bool {
         status != .capability
