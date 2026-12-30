@@ -46,34 +46,48 @@ public final class SideChannelCorrelator {
         var takenAt: Date
     }
 
+    /// How long after a press a reaction still counts as one.
+    public static let window: TimeInterval = 0.25
+
     /// CPU time delta below this is noise, not a reaction.
     private let cpuThresholdNanoseconds: UInt64 = 2_000_000  // 2 ms
 
-    public init() {}
+    private let takeSnapshot: () -> Snapshot
+
+    public convenience init() {
+        self.init {
+            Snapshot(
+                cpuByPID: SideChannelCorrelator.cpuTimes(),
+                windowIDs: SideChannelCorrelator.windowIDs(),
+                frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                takenAt: Date()
+            )
+        }
+    }
+
+    /// Tests hand in snapshots instead of reading the running system.
+    init(takeSnapshot: @escaping () -> Snapshot) {
+        self.takeSnapshot = takeSnapshot
+    }
 
     /// Captures the current side-channel state.
-    public func snapshot() -> Snapshot {
-        Snapshot(
-            cpuByPID: Self.cpuTimes(),
-            windowIDs: Self.windowIDs(),
-            frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            takenAt: Date()
-        )
-    }
+    public func snapshot() -> Snapshot { takeSnapshot() }
 
     /// Diffs two snapshots into ranked signals.
     ///
     /// `suspectPIDs` comes from the event tap list and the binary triage; a process
     /// that is already a known suspect and also spiked is a much stronger signal
     /// than an unrelated process that happened to wake up, and is ranked as such.
+    /// Shortking itself is left out: it is busy taking snapshots and drawing findings.
     public func correlate(
         before: Snapshot,
         after: Snapshot,
         suspectPIDs: Set<Int32>
     ) -> [Signal] {
         var signals: [Signal] = []
+        let ownPID = getpid()
 
-        for (pid, cpuAfter) in after.cpuByPID {
+        for (pid, cpuAfter) in after.cpuByPID where pid != ownPID {
             let cpuBefore = before.cpuByPID[pid] ?? cpuAfter
             guard cpuAfter > cpuBefore else { continue }
             let delta = cpuAfter - cpuBefore
@@ -92,7 +106,7 @@ public final class SideChannelCorrelator {
 
         let newWindows = after.windowIDs.subtracting(before.windowIDs)
         if !newWindows.isEmpty {
-            for (pid, count) in Self.windowOwners(of: newWindows) {
+            for (pid, count) in Self.windowOwners(of: newWindows) where pid != ownPID {
                 signals.append(
                     Signal(
                         owner: ProcessLookup.owner(forPID: pid),
@@ -105,7 +119,7 @@ public final class SideChannelCorrelator {
             }
         }
 
-        if let frontAfter = after.frontmostPID, frontAfter != before.frontmostPID {
+        if let frontAfter = after.frontmostPID, frontAfter != before.frontmostPID, frontAfter != ownPID {
             signals.append(
                 Signal(
                     owner: ProcessLookup.owner(forPID: frontAfter),
@@ -127,7 +141,7 @@ public final class SideChannelCorrelator {
     /// Runs a correlation across a window, calling `press` once the "before"
     /// snapshot is taken.
     public func observe(
-        window: TimeInterval = 0.25,
+        window: TimeInterval = SideChannelCorrelator.window,
         suspectPIDs: Set<Int32>,
         press: () -> Void
     ) -> [Signal] {
@@ -187,8 +201,17 @@ public final class SideChannelCorrelator {
             }
         }
         guard status == 0 else { return nil }
-        return usage.ri_user_time &+ usage.ri_system_time
+        let ticks = usage.ri_user_time &+ usage.ri_system_time
+        return ticks * UInt64(timebase.numer) / UInt64(timebase.denom)
     }
+
+    /// `proc_pid_rusage` counts Mach ticks: a nanosecond each on Intel, 41.7 of them
+    /// on Apple silicon.
+    private static let timebase: mach_timebase_info_data_t = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return info
+    }()
 
     static func windowIDs() -> Set<Int> {
         guard let info = CGWindowListCopyWindowInfo(
